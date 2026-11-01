@@ -19,7 +19,7 @@
 	"remoteEnv": {
 		"SSL_CERT_DIR": "/usr/lib/ssl/certs:/home/vscode/.aspnet/dev-certs/trust"
 	},
-	"postStartCommand": "aspire certs trust --non-interactive",
+	"postStartCommand": "sudo update-alternatives --set iptables /usr/sbin/iptables-nft; sudo update-alternatives --set ip6tables /usr/sbin/ip6tables-nft; (docker info >/dev/null 2>&1 || sudo /usr/local/share/docker-init.sh true); aspire certs trust --non-interactive",
 	"customizations": {
 		"vscode": {
 			"extensions": [
