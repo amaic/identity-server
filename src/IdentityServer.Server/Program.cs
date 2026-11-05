@@ -1,3 +1,4 @@
+using Scalar.AspNetCore;
 using System.Collections.Immutable;
 using System.Threading.RateLimiting;
 using IdentityServer.Server.Accounts;
@@ -143,12 +144,20 @@ builder.Services.AddOpenIddict()
 builder.Services.AddSingleton<IDomainNameResolver, SystemDomainNameResolver>();
 builder.Services.AddSingleton<IResourceDomainVerifier, ResourceDomainVerifier>();
 
+builder.Services.AddOpenApi();
+
 var app = builder.Build();
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var database = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
     await database.Database.MigrateAsync();
+}
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference();
 }
 
 app.UseHttpsRedirection();
