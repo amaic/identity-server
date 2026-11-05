@@ -10,7 +10,7 @@ Das zentrale Architekturziel ist die konsequente Trennung von:
 - Anwendungsidentität
 - Ressourcenautorisierung
 
-Der Identity Server soll ausschließlich für die Verwaltung von Benutzeridentitäten, deren Authentifizierung und die kryptografisch abgesicherte Bestätigung dieser Identitäten verantwortlich sein.
+Der Identity Server verwaltet Benutzeridentitäten, deren Authentifizierung, die kryptografisch abgesicherte Bestätigung dieser Identitäten sowie verifizierte Ressourcenidentitäten. Eine Ressourcenidentität dient ausschließlich der eindeutigen Audience-Bindung; sie stellt keine Ressourcenautorisierung dar.
 
 Eine vorherige Registrierung von Client-Anwendungen beim Identity Server ist für den neuen Grant Type ausdrücklich NICHT vorgesehen.
 
@@ -84,9 +84,22 @@ Die Vertrauensentscheidung bezüglich einer Client-Anwendung liegt beim Benutzer
 
 Der Identity Server darf keine anwendungsspezifische Autorisierung vornehmen.
 
-## 2.3 Dezentrale Ressourcenautorisierung
+## 2.3 Ressourcenidentitäten und dezentrale Ressourcenautorisierung
 
 Der Identity Server bestätigt ausschließlich die Benutzeridentität.
+
+Er kennt eine Audience erst, wenn eine Ressource registriert wurde und die Kontrolle über ihre Ressourcendomäne erfolgreich nachgewiesen hat. Eine Ressourcenidentität besteht aus:
+
+- einer Ressourcendomäne, abgeleitet aus der HTTPS-URL, unter der die Ressource erreichbar ist;
+- einem von der Ressource frei gewählten Ressourcennamen.
+
+Jede registrierte Ressource definiert genau eine Audience. Die Audience wird als kanonische HTTPS-URI aus Domäne und Ressourcennamen gebildet, zum Beispiel `https://api.example.org/resources/orders`. Der Ressourcename muss innerhalb derselben Domäne eindeutig und URI-sicher sein. Bei der Kanonisierung der Domäne sind insbesondere Groß-/Kleinschreibung, IDN-Domänen und abschließende Punkte einheitlich zu behandeln.
+
+Die Registrierung weist die Domänenkontrolle mittels eines vom Identity Server erzeugten, einmaligen und kurzlebigen Zufallswerts nach. Die Ressource veröffentlicht diesen Wert unter einem festgelegten HTTPS-Endpunkt ihrer Domäne, zum Beispiel `/.well-known/identity-server/resource-domain-verification`. Der Identity Server ruft den Endpunkt selbst ab und akzeptiert die Audience erst bei exakter Übereinstimmung. Weiterleitungen sind nicht zu folgen; DNS-Auflösung und Verbindungsziel müssen gegen SSRF und DNS-Rebinding abgesichert werden. IP-Literale, nicht öffentliche Zieladressen sowie ungültige oder abgelaufene Nachweise werden abgelehnt.
+
+Eine noch nicht oder nicht mehr gültig verifizierte Ressource ist keine bekannte Audience. Verifizierungen müssen befristet sein und erneuert werden können. Änderungen an Domäne oder Ressourcennamen erfordern eine erneute Registrierung beziehungsweise Verifizierung. Das Registrierungsverfahren ist unabhängig von der Client-Registrierung; es führt weder Client-Anmeldedaten noch Ressourcenberechtigungen ein.
+
+Die Ressourcenregistrierung muss einen ausstehenden Verifizierungsstatus von einer aktiven Registrierung unterscheiden. Der Registrierungsablauf erzeugt einen einmaligen Challenge-Wert, gibt den Veröffentlichungsendpunkt und Ablaufzeitpunkt zurück und aktiviert die Audience erst nach erfolgreichem Abruf und Vergleich. Verifizierte Ressourcen müssen ihre Audience und den Status der Verifizierung abrufen sowie ihre Registrierung widerrufen können. Die konkreten Verwaltungsendpunkte und Speicherfristen sind in der Protokolldesign-Phase festzulegen.
 
 Die Ressourcen entscheiden eigenständig:
 
@@ -97,7 +110,7 @@ Die Ressourcen entscheiden eigenständig:
 
 Die Ressourcen benötigen hierfür eigene Autorisierungsmechanismen.
 
-Der Identity Server kennt weder die fachlichen Berechtigungen noch die internen Autorisierungsregeln der Ressourcen.
+Der Identity Server kennt zwar verifizierte Ressourcendomänen und Audiences, aber weder fachliche Berechtigungen noch interne Autorisierungsregeln der Ressourcen. Eine Audience-Bindung gewährt keinen Zugriff und ersetzt nicht die lokale Autorisierungsentscheidung der Ressource.
 
 ## 2.4 Kryptografische Absicherung
 
@@ -139,6 +152,8 @@ Beispiel:
 `POST /identity/transactions`
 
 Der Client übermittelt keine Benutzeridentität und benötigt keine vorherige Registrierung.
+
+Für die Transaktion muss der Client genau eine gewünschte, bereits aktive Audience über den OAuth-Parameter `resource` angeben. Der Identity Server bindet diese Audience unveränderlich an die Transaktion; sie darf beim späteren Token-Abruf weder ausgetauscht noch weggelassen werden. Eine fehlende oder unbekannte Audience führt zur Ablehnung der Transaktion.
 
 Der Identity Server erzeugt:
 
@@ -192,6 +207,8 @@ Der Benutzer kann die angeforderte Authentifizierung bestätigen oder ablehnen.
 Da keine Client-Registrierung existiert, kann der Identity Server keine verifizierten Client-Informationen anzeigen.
 
 Vom Client übermittelte Beschreibungen oder Anwendungsnamen müssen deshalb ausdrücklich als nicht verifizierte Angaben behandelt werden.
+
+Die Bestätigungsseite muss zusätzlich die angeforderte, verifizierte Ressourcendomäne und den Ressourcennamen anzeigen. Der Benutzer darf diese Ressourcenidentität nicht mit einer verifizierten Client-Identität verwechseln.
 
 Die Bestätigung muss an die konkrete Authentifizierungstransaktion gebunden sein.
 
@@ -265,7 +282,7 @@ Bei erfolgreicher Ausstellung wird die Transaktion unwiderruflich verbraucht.
 
 # 5. Token-Modell
 
-Das Token-Modell soll bewusst einfach und ressourcenunabhängig bleiben.
+Das Token-Modell trennt eine ressourcenunabhängige Identity Assertion von einem an genau eine verifizierte Ressource gebundenen Access Token.
 
 Es sind zwei unterschiedliche Token-Arten vorzusehen.
 
@@ -301,9 +318,9 @@ Sie ist nicht als klassisches OIDC ID Token zu deklarieren, solange die erforder
 
 Es handelt sich um eine eigene, signierte Identitätsbestätigung.
 
-## 5.2 Neutrales Access Token
+## 5.2 Ressourcengebundenes Access Token
 
-Zusätzlich soll ein ressourcenunabhängiges Access Token ausgestellt werden können.
+Zusätzlich wird ein signiertes, an genau eine verifizierte Ressource gebundenes Access Token ausgestellt. Der Client muss die Audience bei der Initialisierung der Transaktion angeben; sie wird unveränderlich an die Transaktion gebunden. Dafür soll der standardisierte OAuth-Parameter `resource` gemäß RFC 8707 verwendet werden.
 
 Es enthält mindestens:
 
@@ -311,11 +328,14 @@ Es enthält mindestens:
 {
   "iss": "https://identity.example.com",
   "sub": "550e8400-e29b-41d4-a716-446655440000",
+  "aud": "https://api.example.org/resources/orders",
   "iat": 1793520000,
   "exp": 1793523600,
   "jti": "unique-access-token-id"
 }
 ```
+
+`aud` muss genau die bei der Transaktion angegebene, zum Ausstellungszeitpunkt aktive und verifizierte Audience enthalten. Unbekannte, nicht verifizierte, abgelaufene oder mehrdeutige Audiences dürfen nicht ausgegeben werden; die Anfrage wird mit dem OAuth-Fehler `invalid_target` abgelehnt. Die Ressource muss `aud` bei jeder Tokenprüfung exakt mit ihrer eigenen Audience vergleichen.
 
 Es enthält ausdrücklich keine:
 
@@ -325,9 +345,9 @@ Es enthält ausdrücklich keine:
 - Ressourcenberechtigungen
 - Anwendungsspezifischen Scopes
 
-Die Ressourcen entscheiden selbst über die Verwendung dieses Tokens.
+Die Audience schränkt die vorgesehene Empfängerin des Tokens ein, trifft aber keine Autorisierungsentscheidung. Die Ressourcen entscheiden selbst über die Verwendung des Tokens.
 
-Wichtig: Ein solches ressourcenunabhängiges Token ist eine bewusste Abweichung vom üblichen OAuth-Audience-Modell. Die Sicherheitsfolgen müssen dokumentiert werden. Insbesondere sind Token-Replay, Token-Diebstahl und die Verwendung bei nicht vorgesehenen Ressourcen zu berücksichtigen.
+Die Identity Assertion in Abschnitt 5.1 bleibt von dieser Ressourcenbindung getrennt und wird nicht als Access Token oder klassisches OIDC ID Token deklariert.
 
 Die bevorzugte Implementierung soll deshalb kurze Token-Laufzeiten und optional eine kryptografische Client-Bindung unterstützen.
 
@@ -385,6 +405,7 @@ Vorgesehene Komponenten:
 
 - Identity Management
 - Authentication Service
+- Ressourcenidentitätsverwaltung und Domänenverifizierung
 - Transaction Management
 - Custom OAuth Grant Handler
 - Token Issuer
@@ -449,6 +470,7 @@ Die Architektur darf nicht von einem Framework abhängig werden, das zwingend ei
 ## Phase 1: Architektur und Protokolldesign
 
 - Vollständige Definition des neuen Grant Types.
+- Definition des Ressourcenregistrierungs- und Domänenverifizierungsprotokolls einschließlich Challenge-Lebensdauer, Erneuerung und Widerruf.
 - Definition aller Endpoints.
 - Definition der Request- und Response-Formate.
 - Definition des Token-Modells.
@@ -465,6 +487,7 @@ Ergebnis: Technisches Architektur- und Protokolldokument.
 - UUID-basierte Identitäten
 - Passwortverwaltung
 - Authentifizierungsservice
+- Ressourcenregistrierung, Domänenverifizierung und Audience-Verwaltung
 - Schlüsselverwaltung
 - Token-Signierung
 - JWKS-Veröffentlichung
@@ -477,6 +500,7 @@ Ergebnis: Funktionsfähiger Identity Core.
 - Implementierung der Browser-Authentifizierung.
 - Implementierung der Benutzerbestätigung.
 - Implementierung der Transaktionsverwaltung.
+- Bindung der angeforderten Audience an die Transaktion und Prüfung ihrer Gültigkeit bei der Token-Ausstellung.
 - Implementierung des Token-Abrufs.
 - Implementierung der Fehlerzustände.
 
@@ -507,6 +531,9 @@ Insbesondere folgende Szenarien testen:
 - Diebstahl des Abrufgeheimnisses.
 - Manipulation der Browser-URL.
 - Unberechtigter Zugriff auf noch nicht bestätigte Transaktionen.
+- Wiederverwendung oder Ablauf eines Domänen-Challenges.
+- Gefälschte Challenge-Antworten, HTTP-Weiterleitungen, SSRF und DNS-Rebinding bei der Domänenprüfung.
+- Token-Anforderung mit unbekannter, abgelaufener oder gegenüber der Transaktion ausgetauschter Audience.
 
 Ergebnis: Sicherheitsbericht und automatisierte Sicherheitstests.
 
@@ -544,11 +571,12 @@ Die Implementierung gilt als erfolgreich, wenn folgende Bedingungen erfüllt sin
 6. Es werden keine Redirect-URIs registriert oder vorausgesetzt.
 7. Die Client-Anwendung erhält nach erfolgreicher Authentifizierung eine kryptografisch signierte Identitätsbestätigung.
 8. Die Identitätsbestätigung enthält eine eindeutige Benutzer-UUID.
-9. Das Access Token enthält keine anwendungsspezifischen Berechtigungen.
-10. Ressourcen können das Token unabhängig vom Identity Server überprüfen und eigene Autorisierungsentscheidungen treffen.
-11. Transaktionen können nicht mehrfach erfolgreich verwendet werden.
-12. Die Sicherheitsanforderungen werden durch automatisierte Tests nachgewiesen.
-13. Die standardisierten OAuth-/OIDC-Schnittstellen bleiben von der eigenen Erweiterung getrennt.
+9. Ressourcen können sich ohne Client-Registrierung registrieren; eine Audience wird erst nach erfolgreicher Domänenverifizierung als bekannt akzeptiert.
+10. Ein ausgestelltes Access Token enthält genau eine aktive, verifizierte Audience und keine anwendungsspezifischen Berechtigungen.
+11. Ressourcen können das Token unabhängig vom Identity Server überprüfen und eigene Autorisierungsentscheidungen treffen.
+12. Transaktionen können nicht mehrfach erfolgreich verwendet werden.
+13. Die Sicherheitsanforderungen werden durch automatisierte Tests nachgewiesen.
+14. Die standardisierten OAuth-/OIDC-Schnittstellen bleiben von der eigenen Erweiterung getrennt.
 
 # 12. Ausdrückliche Nicht-Ziele
 
@@ -558,9 +586,9 @@ Folgende Funktionen sind ausdrücklich nicht Bestandteil des neuen Grant Types:
 - Verwaltung von Client Secrets
 - Verwaltung von Client-Rollen
 - Verwaltung von Ressourcenberechtigungen
+- Ressourcenautorisierung durch den Identity Server
 - Verwaltung fachlicher Benutzerrollen
 - Vergabe anwendungsspezifischer Scopes
-- Ressourcenbezogene Autorisierungsentscheidungen
 - Verpflichtende Client-Authentifizierung
 
 Diese Einschränkungen sind bewusste Architekturentscheidungen und dürfen nicht durch eine vermeintlich notwendige Anpassung an klassische IdentityServer-Architekturen aufgeweicht werden.
