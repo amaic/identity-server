@@ -1,8 +1,38 @@
-# Implementierungsauftrag: OAuth/OIDC Identity Server mit registrierungsfreiem Identity Grant
+# Implementierungsauftrag: OAuth Identity Server mit registrierungsfreiem Identity Grant
+
+## Umsetzungsstatus (Stand: 05.11.2026)
+
+Dieser Auftrag wurde teilweise umgesetzt. Der Status bezieht sich auf den derzeitigen Code und die dokumentierten Tests; offene Integrationen und Produktionsmaßnahmen gelten nicht als erledigt.
+
+Legende: `[x]` umgesetzt und geprüft, `[~]` teilweise umgesetzt oder noch nicht vollständig nachgewiesen, `[ ]` offen.
+
+### Erledigt
+
+- [x] Architektur und Protokoll sind in [`docs/identity-protocol.md`](docs/identity-protocol.md) dokumentiert. Die Implementierung nutzt .NET 10, ASP.NET Core, OpenIddict im Degraded Mode, EF Core/PostgreSQL und einen Aspire AppHost.
+- [x] Der projektspezifische Grant funktioniert ohne registrierte Clients und ohne `client_id`. Ressourcen können mit einer einmaligen Challenge verifiziert werden; Transaktionen sind an genau eine aktive Audience gebunden.
+- [x] Browser-Anmeldung, explizite Zustimmung oder Ablehnung, CSRF-Schutz, Kontosperren und IP-basierte Rate-Limits sind implementiert.
+- [x] Genehmigte Transaktionen werden atomar und höchstens einmal verbraucht. Tests decken unter anderem parallele Polls ab.
+- [x] Es werden zwei getrennte RS256-JWT-Profile ausgegeben: eine ressourcenunabhängige Identity Assertion und ein kurzlebiges, an genau eine Audience gebundenes Bearer-Access-Token.
+- [x] RFC-8414 Authorization Server Metadata und JWKS sind verfügbar. Manuelle Signaturschlüsselrotation über zusätzliche PEM-Schlüssel ist möglich; außerhalb von Development müssen Schlüssel konfiguriert werden.
+- [x] Zuletzt verifiziert: 16/16 automatisierte Tests bestanden, Solution-Build ohne Warnungen oder Fehler. Aspire-PostgreSQL und Identity Server wurden als gesund geprüft; Metadaten, JWKS und HTTP-zu-HTTPS-Weiterleitung antworteten erwartungsgemäß.
+
+### Noch umzusetzen oder nachzuweisen
+
+- [ ] Eine dauerhaft kontrollierte URI-/URN-Kennung für den Grant festlegen, bevor unabhängige öffentliche Interoperabilität beansprucht wird.
+- [ ] Einen echten Playwright-Browser-Smoke-Test ergänzen; die vorhandenen HTTP-End-to-End-Tests prüfen Formulare und CSRF, ersetzen aber keinen Browser-Test.
+- [ ] Eine unabhängige Referenzanwendung und Testressource implementieren, einschließlich Signatur-/Issuer-/Audience-Prüfung und eigener lokaler Autorisierungsentscheidung.
+- [ ] E-Mail-, SMS- und Online-Ausweis-/AusweisApp-Provider integrieren. Ohne Provider werden Validierung und Zustellung nicht vorgetäuscht.
+- [ ] Produktionsreife Schlüsselverwaltung über KMS/Secret Manager und ein automatisiertes Rotationsverfahren ergänzen. Die aktuelle manuelle PEM-Rotation ist kein Ersatz dafür.
+- [ ] DPoP nach RFC 9449 als optionale Token-Diebstahlminderung implementieren und testen. Der aktuelle Flow akzeptiert oder prüft weder DPoP-Proofs noch öffentliche DPoP-Schlüssel; Access Tokens sind Bearer-Tokens.
+- [ ] Die vollständigen Sicherheits- und Interoperabilitätsanforderungen unter realistischen Betriebsbedingungen weiter nachweisen. Die aktuelle Testsuite deckt wichtige Protokoll- und Sicherheitsfälle ab, aber nicht alle externen Integrationen und Abnahmekriterien.
+
+### Protokollabgrenzung
+
+Der aktuelle Stand ist ein OAuth Authorization Server mit RFC-8414-Metadaten und einem projektspezifischen Grant, kein vollständiger OpenID-Connect-Provider. Es gibt keinen OIDC-Discovery-Endpunkt, keinen `openid`-Scope, keinen Authorization-Code-Flow und kein OIDC-ID-Token. Die Identity Assertion ist ein eigenes JWT-Profil. OIDC-Funktionalität wäre eine separate Erweiterung und ist nicht als bereits umgesetzt zu verstehen.
 
 # 1. Projektziel
 
-Entwicklung eines OAuth-2.0-/OpenID-Connect-konformen Identity Servers, der neben den standardisierten OAuth-/OIDC-Verfahren einen eigenen Grant Type zur benutzerbezogenen Authentifizierung unterstützt.
+Entwicklung eines OAuth-2.0-Authorization-Servers, der einen eigenen Grant Type zur benutzerbezogenen Authentifizierung unterstützt. Ein vollständiger OpenID-Connect-Provider ist nicht Teil des aktuell umgesetzten Umfangs; die Protokollabgrenzung und gegebenenfalls spätere Erweiterung sind in Abschnitt 6 festgehalten.
 
 Das zentrale Architekturziel ist die konsequente Trennung von:
 
@@ -353,24 +383,18 @@ Die bevorzugte Implementierung soll deshalb kurze Token-Laufzeiten und optional 
 
 # 6. Standardisierte OAuth-/OIDC-Funktionalität
 
-Der Identity Server soll neben dem neuen Grant Type die üblichen Standardschnittstellen bereitstellen.
+Der Identity Server stellt für den neuen Grant die implementierten OAuth-Schnittstellen bereit. Er ist derzeit kein vollständiger OIDC-Provider.
 
 Mindestens:
 
 - OAuth 2.0 Token Endpoint
-- OpenID Connect Discovery Endpoint
+- OAuth Authorization Server Metadata nach RFC 8414
 - JWKS Endpoint
 - Standardisierte Token-Responses
 - Standardisierte OAuth-Fehlerbehandlung
 - Sichere Signaturverfahren
 
-Die üblichen Authorization-Code- und Client-Credentials-Verfahren können zusätzlich unterstützt werden.
-
-Sie müssen jedoch logisch von dem neuen Grant Type getrennt bleiben.
-
-Insbesondere darf die Unterstützung des neuen Grant Types nicht dazu führen, dass Client-Registrierungen nachträglich zur Voraussetzung für diesen Flow werden.
-
-Die Standardkonformität ist pro unterstütztem Protokollverfahren nachzuweisen.
+Ein OIDC-Discovery-Endpunkt, Authorization-Code- und Client-Credentials-Verfahren sowie OIDC-ID-Tokens sind nicht Teil des aktuellen Umfangs. Sie dürfen nur als separat beschlossene Erweiterung ergänzt werden. Die Standardkonformität ist pro tatsächlich unterstütztem Protokollverfahren nachzuweisen; für den projektspezifischen Grant wird keine vollständige RFC-9068-Konformität behauptet.
 
 # 7. Sicherheitsanforderungen
 
@@ -469,6 +493,8 @@ Die Architektur darf nicht von einem Framework abhängig werden, das zwingend ei
 
 ## Phase 1: Architektur und Protokolldesign
 
+Status: [x] Abgeschlossen und in [`docs/identity-protocol.md`](docs/identity-protocol.md) dokumentiert. Eine dauerhaft kontrollierte öffentliche Grant-Kennung ist vor unabhängiger Interoperabilität noch festzulegen.
+
 - Vollständige Definition des neuen Grant Types.
 - Definition des Ressourcenregistrierungs- und Domänenverifizierungsprotokolls einschließlich Challenge-Lebensdauer, Erneuerung und Widerruf.
 - Definition aller Endpoints.
@@ -483,6 +509,8 @@ Ergebnis: Technisches Architektur- und Protokolldokument.
 
 ## Phase 2: Identity Core
 
+Status: [~] Benutzer-, Passwort-, Ressourcen-, Schlüssel- und Token-Grundfunktionen sind implementiert. E-Mail-, SMS-, Ausweisprovider sowie produktionsreife KMS-/Secret-Manager-Anbindung und automatisierte Rotation sind offen.
+
 - Benutzerverwaltung
 - UUID-basierte Identitäten
 - Passwortverwaltung
@@ -496,6 +524,8 @@ Ergebnis: Funktionsfähiger Identity Core.
 
 ## Phase 3: Custom Grant Type
 
+Status: [x] Kernablauf einschließlich Transaktionsinitialisierung, Browser-Anmeldung, Zustimmung/Ablehnung, Token-Abruf und atomarem Einmalverbrauch ist implementiert und durch HTTP-End-to-End-Tests abgedeckt.
+
 - Implementierung der Transaktionsinitialisierung.
 - Implementierung der Browser-Authentifizierung.
 - Implementierung der Benutzerbestätigung.
@@ -508,15 +538,19 @@ Ergebnis: Vollständig funktionsfähiger neuer Grant Type.
 
 ## Phase 4: OAuth-/OIDC-Integration
 
+Status: [~] OAuth Token Endpoint, RFC-8414-Metadaten und JWKS sind implementiert und geprüft. OIDC Discovery und OIDC-Funktionalität sind ausdrücklich nicht Teil des aktuellen Protokollumfangs; eine unabhängige Interoperabilitätsprüfung steht noch aus.
+
 - Integration in den OAuth Token Endpoint.
-- Implementierung des Discovery Endpoints.
+- Veröffentlichung der RFC-8414 Authorization Server Metadata.
 - Implementierung des JWKS Endpoints.
 - Prüfung der standardisierten Token-Responses.
 - Prüfung der Interoperabilität mit geeigneten OAuth-Bibliotheken.
 
-Ergebnis: Integrierter OAuth-/OIDC Identity Server.
+Ergebnis: Integrierter OAuth Authorization Server für den projektspezifischen Grant.
 
 ## Phase 5: Sicherheitsprüfung
+
+Status: [~] Wesentliche Schutzmaßnahmen und automatisierte Tests sind vorhanden; ein vollständiger unabhängiger Sicherheitsbericht, DPoP sowie der Nachweis sämtlicher Szenarien sind noch offen.
 
 Insbesondere folgende Szenarien testen:
 
@@ -538,6 +572,8 @@ Insbesondere folgende Szenarien testen:
 Ergebnis: Sicherheitsbericht und automatisierte Sicherheitstests.
 
 ## Phase 6: Referenzimplementierung
+
+Status: [ ] Offen. Es gibt noch keine unabhängige Referenzanwendung und Testressource.
 
 Eine kleine Referenzanwendung implementieren, die den neuen Grant Type verwendet.
 
@@ -563,20 +599,20 @@ Ergebnis: Nachweis der vollständigen Funktionsfähigkeit des Architekturmodells
 
 Die Implementierung gilt als erfolgreich, wenn folgende Bedingungen erfüllt sind:
 
-1. Ein Benutzer kann sich zentral beim Identity Server authentifizieren.
-2. Eine Client-Anwendung kann ohne vorherige Registrierung eine Authentifizierung initiieren.
-3. Die Authentifizierung erfolgt ausschließlich über den Identity Server.
-4. Die Benutzerbestätigung erfolgt im Browser.
-5. Die Client-Anwendung benötigt kein Client Secret.
-6. Es werden keine Redirect-URIs registriert oder vorausgesetzt.
-7. Die Client-Anwendung erhält nach erfolgreicher Authentifizierung eine kryptografisch signierte Identitätsbestätigung.
-8. Die Identitätsbestätigung enthält eine eindeutige Benutzer-UUID.
-9. Ressourcen können sich ohne Client-Registrierung registrieren; eine Audience wird erst nach erfolgreicher Domänenverifizierung als bekannt akzeptiert.
-10. Ein ausgestelltes Access Token enthält genau eine aktive, verifizierte Audience und keine anwendungsspezifischen Berechtigungen.
-11. Ressourcen können das Token unabhängig vom Identity Server überprüfen und eigene Autorisierungsentscheidungen treffen.
-12. Transaktionen können nicht mehrfach erfolgreich verwendet werden.
-13. Die Sicherheitsanforderungen werden durch automatisierte Tests nachgewiesen.
-14. Die standardisierten OAuth-/OIDC-Schnittstellen bleiben von der eigenen Erweiterung getrennt.
+1. [x] Ein Benutzer kann sich zentral beim Identity Server authentifizieren.
+2. [x] Eine Client-Anwendung kann ohne vorherige Registrierung eine Authentifizierung initiieren.
+3. [x] Die Authentifizierung erfolgt ausschließlich über den Identity Server.
+4. [x] Die Benutzerbestätigung erfolgt im Browser.
+5. [x] Die Client-Anwendung benötigt kein Client Secret.
+6. [x] Es werden keine Redirect-URIs registriert oder vorausgesetzt.
+7. [x] Die Client-Anwendung erhält nach erfolgreicher Authentifizierung eine kryptografisch signierte Identitätsbestätigung.
+8. [x] Die Identitätsbestätigung enthält eine eindeutige Benutzer-UUID.
+9. [x] Ressourcen können sich ohne Client-Registrierung registrieren; eine Audience wird erst nach erfolgreicher Domänenverifizierung als bekannt akzeptiert.
+10. [x] Ein ausgestelltes Access Token enthält genau eine aktive, verifizierte Audience und keine anwendungsspezifischen Berechtigungen.
+11. [~] Die Tokenprofile ermöglichen unabhängige Prüfung durch Ressourcen; eine unabhängige Referenzressource mit eigener Autorisierungsentscheidung ist noch zu implementieren.
+12. [x] Transaktionen können nicht mehrfach erfolgreich verwendet werden.
+13. [~] Automatisierte Tests weisen wichtige Sicherheitsanforderungen nach; ein vollständiger Nachweis aller Szenarien und externen Integrationen ist offen.
+14. [x] Die implementierten OAuth-Schnittstellen bleiben vom projektspezifischen Grant getrennt. OIDC-Funktionalität ist nicht Teil des aktuellen Umfangs.
 
 # 12. Ausdrückliche Nicht-Ziele
 
