@@ -1,0 +1,3 @@
+# Registrierungsfreier Identity Grant
+
+Der Identity Server verwendet für den neuen zweikanaligen Ablauf einen eigenen OAuth-Extension-Grant und registriert dafür keine Client-Anwendungen. Die Browser-Zustimmung ist ausdrücklich an eine einzelne, zuvor verifizierte Ressourcen-Audience gebunden; die Client-Anwendung bleibt unverified. OpenIddict wird für standardisierte OAuth-/OIDC-Protokollfunktionen eingesetzt, aber nur dann für den Custom Grant, wenn ein Integrationstest dessen Nutzung ohne Client-Registrierung bestätigt; andernfalls bleibt der Custom Grant ein eigener ASP.NET-Core-Endpunkt. PostgreSQL ist die persistente Quelle für atomare Transaktionszustände und Ressourcenverifizierungen.
