@@ -8,6 +8,8 @@ namespace IdentityServer.Server.Accounts;
 
 public sealed record UserRegistrationRequest(string UserName, string Password);
 
+internal enum UserCreationOutcome { Created, Invalid, Exists }
+
 public static class AccountEndpoints
 {
     public static IEndpointRouteBuilder MapAccountEndpoints(this IEndpointRouteBuilder endpoints)
@@ -22,19 +24,43 @@ public static class AccountEndpoints
         IPasswordHasher<UserAccount> passwordHasher,
         CancellationToken cancellationToken)
     {
-        if (request.UserName is null
-            || request.Password is null
-            || request.UserName.Length is < 3 or > 64
-            || request.Password.Length is < 12 or > 256
+        var (outcome, user) = await CreateUserAsync(
+            request.UserName,
+            request.Password,
+            database,
+            passwordHasher,
+            cancellationToken);
+        return outcome switch
+        {
+            UserCreationOutcome.Invalid => Results.BadRequest(new { error = "invalid_request" }),
+            UserCreationOutcome.Exists => Results.Conflict(new { error = "user_exists" }),
+            _ => Results.Json(new
+            {
+                user_id = user!.Id,
+                user_name = user.UserName
+            }, statusCode: StatusCodes.Status201Created)
+        };
+    }
+
+    internal static async Task<(UserCreationOutcome Outcome, UserAccount? User)> CreateUserAsync(
+        string? userName,
+        string? password,
+        IdentityDbContext database,
+        IPasswordHasher<UserAccount> passwordHasher,
+        CancellationToken cancellationToken)
+    {
+        if (userName is null
+            || password is null
+            || userName.Length is < 3 or > 64
+            || password.Length is < 12 or > 256
             || !Regex.IsMatch(
-                request.UserName,
+                userName,
                 @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z",
                 RegexOptions.CultureInvariant))
         {
-            return Results.BadRequest(new { error = "invalid_request" });
+            return (UserCreationOutcome.Invalid, null);
         }
 
-        var userName = request.UserName.Trim();
         var user = new UserAccount
         {
             Id = Guid.NewGuid(),
@@ -42,7 +68,7 @@ public static class AccountEndpoints
             NormalizedUserName = userName.ToUpperInvariant(),
             PasswordHash = string.Empty
         };
-        user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
+        user.PasswordHash = passwordHasher.HashPassword(user, password);
 
         database.UserAccounts.Add(user);
         try
@@ -51,14 +77,10 @@ public static class AccountEndpoints
         }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
-            return Results.Conflict(new { error = "user_exists" });
+            return (UserCreationOutcome.Exists, null);
         }
 
-        return Results.Json(new
-        {
-            user_id = user.Id,
-            user_name = user.UserName
-        }, statusCode: StatusCodes.Status201Created);
+        return (UserCreationOutcome.Created, user);
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>

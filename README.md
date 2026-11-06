@@ -112,6 +112,21 @@ Neustart daher nicht mehr mit dem neuen Development-Schlüssel prüfen.
 
 Alle Pfade sind relativ zum konfigurierten Issuer.
 
+### Webseiten
+
+Für Menschen gibt es Browser-Seiten, die dieselbe Logik wie die API nutzen
+(CSRF-Schutz und Rate-Limits inklusive):
+
+- `GET /` – Startseite
+- `GET|POST /register` – Konto erstellen (optional mit `?user_code=…`, um danach
+  zur Anmeldung der laufenden Transaktion zurückzukehren)
+- `GET|POST /resources/register` – Ressource registrieren; zeigt Challenge und
+  einmalig das Verwaltungsgeheimnis
+- `GET|POST /resources/verify` – Domänenverifizierung mit Ressourcen-ID und
+  Verwaltungsgeheimnis auslösen
+
+Die JSON-Endpunkte unten bleiben unverändert für die Automatisierung bestehen.
+
 ### Konten
 
 `POST /users` legt ein Konto an:

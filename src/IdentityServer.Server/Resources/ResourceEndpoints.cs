@@ -9,6 +9,15 @@ namespace IdentityServer.Server.Resources;
 
 public sealed record ResourceRegistrationRequest(string DomainUrl, string Name);
 
+internal enum ResourceCreationOutcome { Created, Invalid, Exists }
+
+internal sealed record ResourceCreationResult(
+    ResourceCreationOutcome Outcome,
+    ResourceRegistration? Resource,
+    string? ManagementSecret);
+
+internal enum ResourceVerificationOutcome { Verified, Revoked, Expired, Failed }
+
 public static class ResourceEndpoints
 {
     private static readonly TimeSpan ChallengeLifetime = TimeSpan.FromMinutes(15);
@@ -31,14 +40,48 @@ public static class ResourceEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        if (!ResourceIdentity.TryCreate(request.DomainUrl, request.Name, out var identity))
+        var result = await CreateRegistrationAsync(request.DomainUrl, request.Name, database, cancellationToken);
+        if (result.Outcome == ResourceCreationOutcome.Invalid)
         {
             return Results.BadRequest(new { error = "invalid_resource" });
         }
 
-        var challenge = CreateSecret(32);
+        if (result.Outcome == ResourceCreationOutcome.Exists)
+        {
+            return Results.Conflict(new { error = "resource_exists" });
+        }
+
+        var resource = result.Resource!;
+        SetNoStore(context);
+        return Results.Json(new
+        {
+            resource_id = resource.Id,
+            audience = resource.Audience,
+            status = "pending_verification",
+            challenge = resource.Challenge,
+            verification_endpoint = GetVerificationEndpoint(resource),
+            challenge_expires_at = resource.ChallengeExpiresAt,
+            management_secret = result.ManagementSecret
+        }, statusCode: StatusCodes.Status201Created);
+    }
+
+    internal static string GetVerificationEndpoint(ResourceRegistration resource) =>
+        $"https://{resource.Domain}/.well-known/identity-server/resource-domain-verification";
+
+    internal static async Task<ResourceCreationResult> CreateRegistrationAsync(
+        string domainUrl,
+        string name,
+        IdentityDbContext database,
+        CancellationToken cancellationToken)
+    {
+        if (domainUrl is null
+            || name is null
+            || !ResourceIdentity.TryCreate(domainUrl, name, out var identity))
+        {
+            return new ResourceCreationResult(ResourceCreationOutcome.Invalid, null, null);
+        }
+
         var managementSecret = CreateSecret(32);
-        var now = DateTimeOffset.UtcNow;
         var resource = new ResourceRegistration
         {
             Id = Guid.NewGuid(),
@@ -46,8 +89,8 @@ public static class ResourceEndpoints
             Name = identity.Name,
             Audience = identity.Audience,
             Status = ResourceRegistrationStatus.PendingVerification,
-            Challenge = challenge,
-            ChallengeExpiresAt = now + ChallengeLifetime,
+            Challenge = CreateSecret(32),
+            ChallengeExpiresAt = DateTimeOffset.UtcNow + ChallengeLifetime,
             ManagementSecretHash = HashSecret(managementSecret)
         };
 
@@ -58,20 +101,53 @@ public static class ResourceEndpoints
         }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
-            return Results.Conflict(new { error = "resource_exists" });
+            return new ResourceCreationResult(ResourceCreationOutcome.Exists, null, null);
         }
 
-        SetNoStore(context);
-        return Results.Json(new
+        return new ResourceCreationResult(ResourceCreationOutcome.Created, resource, managementSecret);
+    }
+
+    internal static async Task<ResourceRegistration?> FindByManagementSecretAsync(
+        Guid id,
+        string managementSecret,
+        IdentityDbContext database,
+        CancellationToken cancellationToken)
+    {
+        var resource = await database.ResourceRegistrations.SingleOrDefaultAsync(
+            item => item.Id == id,
+            cancellationToken);
+        return resource is not null && IsManagementSecretValid(managementSecret, resource.ManagementSecretHash)
+            ? resource
+            : null;
+    }
+
+    internal static async Task<ResourceVerificationOutcome> VerifyRegistrationAsync(
+        ResourceRegistration resource,
+        IdentityDbContext database,
+        IResourceDomainVerifier verifier,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (resource.Status == ResourceRegistrationStatus.Revoked)
         {
-            resource_id = resource.Id,
-            audience = resource.Audience,
-            status = "pending_verification",
-            challenge,
-            verification_endpoint = $"https://{resource.Domain}/.well-known/identity-server/resource-domain-verification",
-            challenge_expires_at = resource.ChallengeExpiresAt,
-            management_secret = managementSecret
-        }, statusCode: StatusCodes.Status201Created);
+            return ResourceVerificationOutcome.Revoked;
+        }
+
+        if (resource.ChallengeExpiresAt <= now || string.IsNullOrEmpty(resource.Challenge))
+        {
+            return ResourceVerificationOutcome.Expired;
+        }
+
+        if (!await verifier.VerifyAsync(resource.Domain, resource.Challenge, cancellationToken))
+        {
+            return ResourceVerificationOutcome.Failed;
+        }
+
+        resource.Status = ResourceRegistrationStatus.Active;
+        resource.VerifiedUntil = now + VerificationLifetime;
+        resource.Challenge = string.Empty;
+        await database.SaveChangesAsync(cancellationToken);
+        return ResourceVerificationOutcome.Verified;
     }
 
     private static async Task<IResult> CreateVerificationChallengeAsync(
@@ -123,26 +199,16 @@ public static class ResourceEndpoints
             return Unauthorized(context);
         }
 
-        var now = DateTimeOffset.UtcNow;
-        if (resource.Status == ResourceRegistrationStatus.Revoked)
+        var outcome = await VerifyRegistrationAsync(resource, database, verifier, cancellationToken);
+        switch (outcome)
         {
-            return Results.BadRequest(new { error = "invalid_resource" });
+            case ResourceVerificationOutcome.Revoked:
+                return Results.BadRequest(new { error = "invalid_resource" });
+            case ResourceVerificationOutcome.Expired:
+                return Results.BadRequest(new { error = "expired_token" });
+            case ResourceVerificationOutcome.Failed:
+                return Results.BadRequest(new { error = "verification_failed" });
         }
-
-        if (resource.ChallengeExpiresAt <= now || string.IsNullOrEmpty(resource.Challenge))
-        {
-            return Results.BadRequest(new { error = "expired_token" });
-        }
-
-        if (!await verifier.VerifyAsync(resource.Domain, resource.Challenge, cancellationToken))
-        {
-            return Results.BadRequest(new { error = "verification_failed" });
-        }
-
-        resource.Status = ResourceRegistrationStatus.Active;
-        resource.VerifiedUntil = now + VerificationLifetime;
-        resource.Challenge = string.Empty;
-        await database.SaveChangesAsync(cancellationToken);
 
         SetNoStore(context);
         return Results.Json(new
@@ -231,7 +297,12 @@ public static class ResourceEndpoints
         }
 
         var providedSecret = authorization["Bearer ".Length..].Trim();
-        if (providedSecret.Length == 0)
+        return IsManagementSecretValid(providedSecret, expectedHash);
+    }
+
+    private static bool IsManagementSecretValid(string providedSecret, string expectedHash)
+    {
+        if (string.IsNullOrWhiteSpace(providedSecret) || providedSecret.Length > 256)
         {
             return false;
         }

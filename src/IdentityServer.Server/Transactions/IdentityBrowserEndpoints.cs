@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using IdentityServer.Server.Data;
+using IdentityServer.Server.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Antiforgery;
@@ -212,18 +213,8 @@ public static class IdentityBrowserEndpoints
 
     private static async Task<bool> HasValidAntiforgeryTokenAsync(
         HttpContext context,
-        IAntiforgery antiforgery)
-    {
-        try
-        {
-            await antiforgery.ValidateRequestAsync(context);
-            return true;
-        }
-        catch (AntiforgeryValidationException)
-        {
-            return false;
-        }
-    }
+        IAntiforgery antiforgery) =>
+        await BrowserPage.HasValidAntiforgeryTokenAsync(context, antiforgery);
 
     private static string LoginPage(string requestToken, string userCode, string audience)
     {
@@ -244,9 +235,13 @@ public static class IdentityBrowserEndpoints
               <label>Passwort <input name="password" type="password" autocomplete="current-password" required></label>
               <button type="submit">Anmelden</button>
             </form>
+            {{RegisterLink(userCode)}}
             </html>
             """;
     }
+
+    private static string RegisterLink(string userCode) =>
+        $"""<p>Noch kein Konto? <a href="/register?user_code={Uri.EscapeDataString(userCode)}">Konto erstellen</a></p>""";
 
     private static string ConsentPage(string requestToken, string transactionId, string audience)
     {
@@ -278,15 +273,7 @@ public static class IdentityBrowserEndpoints
         return (uri.IdnHost, name);
     }
 
-    private static string Encode(string value) => HtmlEncoder.Default.Encode(value);
+    private static string Encode(string value) => BrowserPage.Encode(value);
 
-    private static void SetBrowserSecurityHeaders(HttpContext context)
-    {
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.Pragma = "no-cache";
-        context.Response.Headers["Referrer-Policy"] = "no-referrer";
-        context.Response.Headers.XContentTypeOptions = "nosniff";
-        context.Response.Headers.ContentSecurityPolicy =
-            "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
-    }
+    private static void SetBrowserSecurityHeaders(HttpContext context) => BrowserPage.SetSecurityHeaders(context);
 }

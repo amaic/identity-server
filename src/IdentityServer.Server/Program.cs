@@ -6,6 +6,7 @@ using IdentityServer.Server.Cryptography;
 using IdentityServer.Server.Data;
 using IdentityServer.Server.Resources;
 using IdentityServer.Server.Transactions;
+using IdentityServer.Server.Web;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
@@ -165,6 +166,7 @@ app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
 
+app.MapSiteEndpoints();
 app.MapAccountEndpoints();
 app.MapResourceEndpoints();
 app.MapIdentityTransactionEndpoints();
