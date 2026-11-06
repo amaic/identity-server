@@ -243,3 +243,7 @@ deshalb eine erreichbare Docker-Umgebung.
 - [Identity-Protokoll](docs/identity-protocol.md)
 - [ADR: Registrierungsfreier Identity Grant](docs/adr/0001-unregistered-identity-grant.md)
 - [Glossar](GLOSSARY.md)
+
+## Lizenz
+
+Dieses Projekt steht unter der [Apache License 2.0](LICENSE).

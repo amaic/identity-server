@@ -1,0 +1,9 @@
+<Project>
+
+  <PropertyGroup>
+    <Authors>Alexander Mauri</Authors>
+    <Copyright>Copyright 2026 Alexander Mauri</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+
+</Project>
