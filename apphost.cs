@@ -1,7 +1,7 @@
-#:sdk Aspire.AppHost.Sdk@13.6.4
+#:sdk Aspire.AppHost.Sdk@17.0.1
 #:property AspireUseCliBundle=true
-#:package Aspire.Hosting.Dotnet@13.6.4-preview.1.26523.11
-#:package Aspire.Hosting.PostgreSQL@13.6.4
+#:package Aspire.Hosting.Dotnet@17.0.1
+#:package Aspire.Hosting.PostgreSQL@17.0.1
 
 var builder = DistributedApplication.CreateBuilder(args);
 
